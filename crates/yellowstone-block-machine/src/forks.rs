@@ -679,6 +679,9 @@ where
     }
 }
 
+#[cfg(kani)]
+mod kani_proofs;
+
 #[cfg(test)]
 #[allow(dead_code)]
 const fn module_path_for_test() -> &'static str {
