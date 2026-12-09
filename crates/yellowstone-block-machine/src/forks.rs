@@ -679,6 +679,8 @@ where
     }
 }
 
+#[cfg(test)]
+mod bounded_tests;
 #[cfg(kani)]
 mod kani_proofs;
 
