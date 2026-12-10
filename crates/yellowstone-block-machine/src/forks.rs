@@ -201,6 +201,7 @@ where
 /// Forks is a utility to detect forks in a blockchain.
 /// Unlike the ForkBanks in Solana runtmie, this struct is more of a utility to detect forks in a blockchain incrementally.
 /// It retroactively detects forks in a blockchain.
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug)]
 pub struct Forks<T>
 where
@@ -1338,3 +1339,6 @@ mod forks_tests {
         assert!(forked_detected.is_empty());
     }
 }
+
+#[cfg(test)]
+mod bounded_tests;
