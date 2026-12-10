@@ -894,26 +894,29 @@ impl BlocksStateMachine {
         }
     }
 
-    ///
-    /// Mark a slot as dead: every bank instance ever registered for it will never be frozen.
-    ///
-    fn mark_slot_as_dead(&mut self, slot: Slot) {
+    fn record_forked_slot(&mut self, slot: Slot) {
         let mut multitrace = LongShortForksMutationTracer {
             long: &mut self.forks_history,
             short: &mut self.forks_detected_in_current_tick,
         };
-        self.forks.mark_slot_as_forked(slot, &mut multitrace);
+        if self.forks.contains(&slot) {
+            self.forks.mark_slot_as_forked(slot, &mut multitrace);
+        } else {
+            // A slot outside the graph still needs a notification and a history entry for gc.
+            multitrace.insert(slot);
+        }
+    }
+
+    ///
+    /// Mark a slot as dead: every bank instance ever registered for it will never be frozen.
+    ///
+    fn mark_slot_as_dead(&mut self, slot: Slot) {
+        self.record_forked_slot(slot);
         // Dead is authoritative and permanent -- unlike gc()'s aging-out sweep, every bank_id
         // this slot ever had must be marked discarded so a late straggler event can never
         // resurrect a fresh buffer for it (see `discard_losing_banks` for the same pattern).
         let bank_ids = self.slot_to_banks.get(&slot).cloned().unwrap_or_default();
-        // `remove_slot_references_in_state` below wipes `slot_to_banks[slot]`, but
-        // `flush_forks_detected_in_current_tick` (later in this same tick) re-derives
-        // `ForkDetected::bank_ids` from that very map. Snapshot now, before the wipe, so the dead
-        // slot's own fork notification doesn't lose the bank_ids it exists to report. Only worth
-        // doing when this slot was actually just newly forked (i.e. it's really about to be
-        // flushed this tick) -- `mark_slot_as_forked` above already recorded that in
-        // `forks_detected_in_current_tick`; nothing to snapshot otherwise.
+        // The end-of-tick notification needs the bank IDs before teardown clears slot_to_banks.
         if self.forks_detected_in_current_tick.contains(&slot) {
             self.dead_slot_bank_ids_snapshot
                 .insert(slot, bank_ids.clone());
@@ -1034,16 +1037,7 @@ impl BlocksStateMachine {
             "slot {skipped_slot} skipped by {by_slot} (parent {by_parent}); discarding banks {bank_ids:?}"
         );
 
-        let mut multitrace = LongShortForksMutationTracer {
-            long: &mut self.forks_history,
-            short: &mut self.forks_detected_in_current_tick,
-        };
-        if self.forks.contains(&skipped_slot) {
-            self.forks
-                .mark_slot_as_forked(skipped_slot, &mut multitrace);
-        } else {
-            multitrace.insert(skipped_slot);
-        }
+        self.record_forked_slot(skipped_slot);
         // Same reason as `mark_slot_as_dead`: the flush later this tick reads `slot_to_banks`,
         // which is about to be wiped.
         if self.forks_detected_in_current_tick.contains(&skipped_slot) {
@@ -2413,22 +2407,20 @@ mod tests {
         );
     }
 
-    ///
-    /// AUDIT.md finding 5: a dead slot's fork/dead event loses its bank ids.
-    ///
-    /// `mark_slot_as_dead` erases `slot_to_banks` before the flush rebuilds `bank_ids` from it, so
-    /// the stream layer's prune loop iterates zero times and the banks keep every buffered event.
-    ///
-    /// Note: since AUDIT.md finding 9 was fixed, a directly-dead slot emits `DeadSlotDetected`,
-    /// not `ForksDetected` -- see `dead_reports` rather than `fork_reports` below.
-    ///
+    /// A dead slot reports its buffered banks and stays outside the graph if it never resolved (invariant 8).
+    /// ```text
+    /// 6 <- 7 (banks 70 and 71, unresolved)
+    /// ```
     #[test]
     fn audit_5_dead_slot_event_carries_its_bank_ids() {
         let mut sm = BlocksStateMachine::default();
         buffer(&mut sm, 7, Some(6), 70, 2);
         buffer(&mut sm, 7, Some(6), 71, 2);
+        assert!(!sm.forks.contains(&7));
         sm.process_replay_event(dead(7).into()).unwrap();
 
+        assert!(!sm.forks.contains(&7));
+        assert!(sm.forks_history.contains(&7));
         let reports = dead_reports(&drain(&mut sm));
         let announced: Vec<BankId> = reports
             .iter()
