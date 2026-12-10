@@ -484,36 +484,22 @@ where
         T1: ForksMutationTracer<T>,
         T2: ForksMutationTracer<T>,
     {
-        if self.rooted_slots.contains(&slot) {
+        if !self.rooted_slots.insert(slot.clone()) {
             return;
         }
-        self.rooted_slots.insert(slot.clone());
 
-        // The rest of the function retroactively detect forks of slot's sibblings, cousins and great* cousins.
-        let mut queue = VecDeque::new();
-        if let Some(parent) = self.reverse_parent_children_map.get(&slot) {
-            queue.push_back(parent.clone());
-        }
-        while !queue.is_empty() {
-            let slot2 = queue.pop_front().expect("empty");
-            // this line will only work the first iteration in the case
-            // we mark a slot i "rooted" and its parent is not rooted yet.
-            if self.rooted_slots.insert(slot2.clone()) {
-                indirectly_rooted_slots.insert(slot2.clone());
+        let mut child = slot;
+        while let Some(parent) = self.get_parent(&child) {
+            let newly_rooted = self.rooted_slots.insert(parent.clone());
+            if newly_rooted {
+                indirectly_rooted_slots.insert(parent.clone());
             }
-
-            newly_forked_slot_out.extend(self.mark_children_as_forks(slot2.clone()));
-
-            if let Some(parent2) = self.reverse_parent_children_map.get(&slot2) {
-                // If the parent is already rooted, we don't need to mark its children as forks.
-                // because this process must have been done in the past.
-                if !self.rooted_slots.insert(parent2.clone()) {
-                    continue;
-                } else {
-                    indirectly_rooted_slots.insert(parent2.clone());
-                }
-                queue.push_back(parent2.clone());
+            // The child is now rooted, so its siblings can be classified even if the parent was already rooted.
+            newly_forked_slot_out.extend(self.mark_children_as_forks(parent.clone()));
+            if !newly_rooted {
+                break;
             }
+            child = parent;
         }
     }
 
@@ -588,13 +574,16 @@ where
         let is_rooted = self.is_rooted_slot(&slot);
 
         match (is_rooted, parent_is_rooted) {
-            (true, false) => {
-                indireclty_rooted.insert(parent.clone());
-                self.make_slot_rooted_with_rooted_trace(
-                    parent,
-                    newly_forked_slot_out,
-                    indireclty_rooted,
-                )
+            (true, _) => {
+                if !parent_is_rooted {
+                    indireclty_rooted.insert(parent.clone());
+                    self.make_slot_rooted_with_rooted_trace(
+                        parent.clone(),
+                        newly_forked_slot_out,
+                        indireclty_rooted,
+                    );
+                }
+                newly_forked_slot_out.extend(self.mark_children_as_forks(parent));
             }
             (false, false) if self.forked_slots.contains(&parent) => {
                 if self.forked_slots.insert(slot.clone()) {

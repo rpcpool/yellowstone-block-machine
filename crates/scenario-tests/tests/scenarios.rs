@@ -767,3 +767,46 @@ async fn confirming_the_first_bank_discards_its_later_sibling() {
         "the loser is reported no later than the winner's Confirmed update"
     );
 }
+
+/// Finalizing a branch reports its sibling once in either delivery order.
+/// ```text
+/// 10 -> 11 -> 12
+///  +--------> 13
+/// ```
+#[tokio::test]
+async fn finalization_reports_the_same_sibling_in_either_root_order() {
+    let root = SimulatedBank::new(10, 100);
+    let child = SimulatedBank::new(11, 110).with_parent(root.slot, root.blockhash);
+    let tip = SimulatedBank::new(12, 120).with_parent(child.slot, child.blockhash);
+    let sibling = SimulatedBank::new(13, 130).with_parent(root.slot, root.blockhash);
+
+    for (first, second) in [(&root, &tip), (&tip, &root)] {
+        let events = SimulationBuilder::new()
+            .bank(&root)
+            .bank(&child)
+            .bank(&tip)
+            .bank(&sibling)
+            .finalized(first.slot, first.bank_id)
+            .finalized(second.slot, second.bank_id)
+            .build();
+        let stream = BlockStream::<_, SubscribeUpdate, _>::new(
+            events,
+            DragonsmouthBlockCumulator::default(),
+            CommitmentLevel::Processed,
+        );
+        let reports: Vec<_> = collect(stream)
+            .await
+            .into_iter()
+            .filter_map(|event| match event {
+                BlockMachineOutput::ForkDetected(fork) => Some((fork.slot, fork.bank_ids)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            reports,
+            vec![(sibling.slot, vec![sibling.bank_id])],
+            "first root {}",
+            first.slot
+        );
+    }
+}
