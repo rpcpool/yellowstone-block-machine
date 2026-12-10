@@ -123,6 +123,8 @@ They are expected and harmless.
     queued in the state machine: nothing is ever emitted for it. The driver drops its tracking
     after `MAX_UNRESOLVED_SLOT_AGE`, and `gc` pass 2 reclaims the rest.
 
+14. **A rooted child settles its siblings.** Once a rooted parent has a rooted child, classify its other unrooted children as forked. Apply this rule both when rooting a descendant and when the resolved parent of a rooted child becomes known.
+
 ## How state is released
 
 Downstream consumers hold per-bank data and cannot tell on their own that a bank is finished.

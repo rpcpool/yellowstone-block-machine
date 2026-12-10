@@ -147,5 +147,7 @@ fn bounded_fork_graph() {
         enumerate(&model, &ops, MAX_STEPS, Violations::default(), &mut counts);
     }
     println!("{counts:#?}");
-    assert_eq!(counts.sequences, 600_746);
+    // Truncation can remove fork nodes, which changes the set of valid subsequent Fork operations.
+    assert_eq!(counts.sequences, 600_730);
+    assert_eq!(counts.unclassified_sibling, 0);
 }
